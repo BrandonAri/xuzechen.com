@@ -1,0 +1,58 @@
+name: Publish xuzechen.com
+run-name: Publish site build ${{ inputs.asset }}
+on:
+  workflow_dispatch:
+    inputs:
+      asset:
+        description: GitHub draft release asset ID
+        required: true
+        type: string
+      digest:
+        description: SHA-256 of the static site archive
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify and unpack static build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET: ${{ inputs.asset }}
+          DIGEST: ${{ inputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$ASSET" =~ ^[0-9]+$ && "$DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/releases/assets/$ASSET" -H "Accept: application/octet-stream" > site.tar.gz
+          printf '%s  site.tar.gz\n' "$DIGEST" | sha256sum --check
+          python3 - <<'PY'
+          import tarfile
+          with tarfile.open("site.tar.gz", "r:gz") as archive:
+              if any(not (entry.isfile() or entry.isdir()) for entry in archive):
+                  raise SystemExit("Only regular site files and directories are permitted.")
+              archive.extractall("site", filter="data")
+          PY
+          grep -Fq 'property="og:url" content="https://xuzechen.com"' site/index.html
+          test -s site/about/index.html && test -s site/gallery/index.html && test -s site/work/index.html
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+          retention-days: 1
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
